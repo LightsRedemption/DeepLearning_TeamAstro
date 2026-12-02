@@ -86,3 +86,26 @@ models/
 !results/baseline_mlp/best_model.pt
 !results/baseline_mlp/feature_scaler.joblib
 !results/baseline_mlp/target_scaler.joblib
+
+# Local full model-development data
+data/model_ready_splits.npz
+data/apogee_dr17_xp_training_combined.fits
+data/apogee_xp_batches_stratified_core_50k/
+
+# Local APOGEE training and XP audit exports
+data/apogee_training_available_44650.csv
+data/apogee_training_stratified_100k.csv
+data/apogee_training_stratified_core_50k.csv
+data/apogee_training_stratified_extension_50k.csv
+data/apogee_training_stratified_remaining_ids.csv
+data/apogee_xp_available_core_source_ids.csv
+data/apogee_xp_duplicate_ids.csv
+data/apogee_xp_missing_ids.csv
+data/apogee_xp_unexpected_ids.csv
+data/apogee_xp_unreadable_batches.csv
+
+# Local test runs
+results_local_test/
+
+# Keep the deterministic reproducibility sample
+!data/sample_model_ready_splits.npz
