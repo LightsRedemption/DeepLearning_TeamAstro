@@ -17,6 +17,7 @@ from sklearn.preprocessing import StandardScaler
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from device import resolve_device
 from evaluate_model import save_evaluation
 from models import make_model
 
@@ -35,29 +36,6 @@ def parse_checkpoint_epochs(value: str) -> list[int]:
             epochs.append(int(item))
 
     return sorted(set(epochs))
-
-
-def choose_device(requested: str) -> torch.device:
-    """Choose MPS, CUDA, or CPU."""
-
-    if requested != "auto":
-        device = torch.device(requested)
-
-        if device.type == "mps" and not torch.backends.mps.is_available():
-            raise RuntimeError("MPS was requested but is not available.")
-
-        if device.type == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("CUDA was requested but is not available.")
-
-        return device
-
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-
-    return torch.device("cpu")
 
 
 def set_random_seeds(seed: int) -> None:
@@ -787,7 +765,7 @@ def main() -> None:
         config["device"] = "cpu"
     else:
         config["device"] = str(
-            choose_device(args.device)
+            resolve_device(args.device)
         )
 
     (output_dir / "config.json").write_text(
@@ -802,7 +780,7 @@ def main() -> None:
         train_extra_trees(args, data, output_dir)
         return
 
-    device = choose_device(args.device)
+    device = resolve_device(args.device)
 
     train_mlp(
         args,

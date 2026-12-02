@@ -12,37 +12,9 @@ import pandas as pd
 import torch
 from astropy.table import Table
 
+from device import resolve_device
 from models import make_model
 from preprocessing import TARGET_NAMES, preprocess_many
-
-
-def choose_device(requested: str) -> torch.device:
-    """Choose the requested inference device."""
-
-    if requested != "auto":
-        device = torch.device(requested)
-
-        if device.type == "mps":
-            if not torch.backends.mps.is_available():
-                raise RuntimeError(
-                    "MPS was requested but is unavailable."
-                )
-
-        if device.type == "cuda":
-            if not torch.cuda.is_available():
-                raise RuntimeError(
-                    "CUDA was requested but is unavailable."
-                )
-
-        return device
-
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-
-    return torch.device("cpu")
 
 
 def predict_batches(
@@ -217,7 +189,7 @@ def main() -> None:
         preprocessing.features
     ).astype(np.float32)
 
-    device = choose_device(args.device)
+    device = resolve_device(args.device)
 
     checkpoint = torch.load(
         model_path,
