@@ -1,7 +1,11 @@
+import argparse
 import inspect
+
+import pytest
 
 import numpy as np
 
+from src.train_model import parse_max_features
 from src.tune_baselines import (
     standardized_mse,
     tune_extra_trees,
@@ -93,3 +97,16 @@ def test_selection_functions_do_not_accept_test_data():
     assert "y_test" not in ridge_parameters
     assert "X_test" not in tree_parameters
     assert "y_test" not in tree_parameters
+
+
+def test_extra_trees_max_features_parser():
+    assert parse_max_features("sqrt") == "sqrt"
+    assert parse_max_features("0.5") == 0.5
+    assert parse_max_features("1.0") == 1.0
+
+
+@pytest.mark.parametrize("value", ["invalid", "0", "-0.5", "1.5"])
+def test_invalid_extra_trees_max_features_rejected(value):
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_max_features(value)
+

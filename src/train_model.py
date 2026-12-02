@@ -17,12 +17,40 @@ from sklearn.preprocessing import StandardScaler
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from device import resolve_device
-from evaluate_model import save_evaluation
-from models import make_model
+try:
+    from .device import resolve_device
+    from .evaluate_model import save_evaluation
+    from .models import make_model
+except ImportError:
+    from device import resolve_device
+    from evaluate_model import save_evaluation
+    from models import make_model
 
 
 TARGET_NAMES = ("TEFF", "LOGG", "FE_H", "N_O", "AL_FE")
+
+
+def parse_max_features(value: str):
+    """Parse Extra Trees max_features as sqrt or a float."""
+
+    if value == "sqrt":
+        return value
+
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Extra Trees max_features must be 'sqrt' or a float "
+            "in the interval (0, 1]."
+        ) from error
+
+    if not 0.0 < parsed <= 1.0:
+        raise argparse.ArgumentTypeError(
+            "A numeric Extra Trees max_features value must be "
+            "in the interval (0, 1]."
+        )
+
+    return parsed
 
 
 def parse_checkpoint_epochs(value: str) -> list[int]:
@@ -656,6 +684,7 @@ def main() -> None:
 
     parser.add_argument(
         "--extra-trees-max-features",
+        type=parse_max_features,
         default="sqrt"
     )
 
