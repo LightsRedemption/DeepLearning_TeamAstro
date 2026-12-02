@@ -112,3 +112,6 @@ results_local_test/
 
 # Generated sample demonstration outputs
 results/sample_run/
+
+# Full tuned baseline artifacts remain local
+results/tuned_baselines/

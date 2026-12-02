@@ -1,0 +1,5 @@
+model,standardized_validation_mse,selected
+ridge,0.4596408009529114,False
+extra_trees,0.30877570953354766,False
+baseline_mlp,0.218281,True
+deeper_mlp,0.219965,False
