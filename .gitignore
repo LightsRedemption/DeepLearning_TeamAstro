@@ -109,3 +109,6 @@ results_local_test/
 
 # Keep the deterministic reproducibility sample
 !data/sample_model_ready_splits.npz
+
+# Generated sample demonstration outputs
+results/sample_run/
