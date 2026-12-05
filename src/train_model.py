@@ -205,7 +205,17 @@ def train_ridge(args, data, output_dir: Path) -> None:
     print(f"Saved Ridge outputs to {output_dir}")
 
 def train_extra_trees(args, data, output_dir: Path) -> None:
-    """Train an Extra Trees multi-output regression model."""
+    """Train an Extra Trees multi-output regression model.
+
+    The trees are fitted to standardized targets. A multi-output tree
+    chooses each split by the squared error summed over all outputs, so
+    with raw targets Teff (spread of hundreds of K) would outweigh the
+    abundances (spread of about 0.1 dex) and the splits would be chosen
+    almost entirely for Teff. Standardizing gives each label equal weight,
+    matching the standardized MSE used for model selection and the MLP
+    loss. Features stay unscaled because tree splits do not depend on
+    feature scale.
+    """
 
     X_train = data["X_train"].astype(np.float32)
     y_train = data["y_train"].astype(np.float32)
@@ -215,6 +225,11 @@ def train_extra_trees(args, data, output_dir: Path) -> None:
 
     X_test = data["X_test"].astype(np.float32)
     y_test = data["y_test"].astype(np.float32)
+
+    # Scale exactly as tune_baselines.tune_extra_trees does, so the
+    # selected configuration retrains to the same model.
+    target_scaler = StandardScaler()
+    y_train_scaled = target_scaler.fit_transform(y_train)
 
     model = ExtraTreesRegressor(
         n_estimators=args.extra_trees_estimators,
@@ -238,18 +253,18 @@ def train_extra_trees(args, data, output_dir: Path) -> None:
 
     start_time = time.perf_counter()
 
-    model.fit(X_train, y_train)
+    model.fit(X_train, y_train_scaled)
 
     training_seconds = time.perf_counter() - start_time
 
     prediction_start = time.perf_counter()
 
-    validation_predictions = model.predict(
-        X_validation
+    validation_predictions = target_scaler.inverse_transform(
+        model.predict(X_validation)
     ).astype(np.float32)
 
-    test_predictions = model.predict(
-        X_test
+    test_predictions = target_scaler.inverse_transform(
+        model.predict(X_test)
     ).astype(np.float32)
 
     prediction_seconds = (
@@ -261,6 +276,7 @@ def train_extra_trees(args, data, output_dir: Path) -> None:
         output_dir / "extra_trees.joblib",
         compress=3
     )
+    joblib.dump(target_scaler, output_dir / "target_scaler.joblib")
 
     np.save(
         output_dir / "validation_predictions.npy",
@@ -310,7 +326,8 @@ def train_extra_trees(args, data, output_dir: Path) -> None:
         "min_samples_leaf": (
             args.extra_trees_min_samples_leaf
         ),
-        "n_jobs": args.extra_trees_jobs
+        "n_jobs": args.extra_trees_jobs,
+        "target_scaling": "standardized (training mean and std)"
     }
 
     (output_dir / "timing.json").write_text(

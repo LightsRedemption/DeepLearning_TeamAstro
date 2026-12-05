@@ -1,11 +1,12 @@
 import argparse
 import inspect
 
+import joblib
 import pytest
 
 import numpy as np
 
-from src.train_model import parse_max_features
+from src.train_model import parse_max_features, train_extra_trees
 from src.tune_baselines import (
     standardized_mse,
     tune_extra_trees,
@@ -110,3 +111,94 @@ def test_invalid_extra_trees_max_features_rejected(value):
     with pytest.raises(argparse.ArgumentTypeError):
         parse_max_features(value)
 
+
+
+def rescale_first_target(y, factor=1024.0):
+    """Change the units of the first target (a power of two is exact)."""
+
+    rescaled = np.array(y, copy=True)
+    rescaled[:, 0] *= factor
+    return rescaled
+
+
+def test_extra_trees_tuning_does_not_depend_on_target_units():
+    X_train, y_train, X_validation, y_validation = (
+        make_regression_fixture()
+    )
+    settings = dict(
+        estimators=(10,),
+        max_features_values=(1.0,),
+        min_samples_leaf_values=(1,),
+        seed=42,
+        jobs=1,
+    )
+
+    original, _ = tune_extra_trees(
+        X_train, y_train, X_validation, y_validation, **settings
+    )
+    rescaled, _ = tune_extra_trees(
+        X_train,
+        rescale_first_target(y_train),
+        X_validation,
+        rescale_first_target(y_validation),
+        **settings,
+    )
+
+    np.testing.assert_allclose(
+        original["standardized_validation_mse"],
+        rescaled["standardized_validation_mse"],
+    )
+
+
+def make_training_data(y_train, y_validation):
+    rng = np.random.default_rng(7)
+    X_train = rng.normal(size=(len(y_train), 108))
+    X_validation = rng.normal(size=(len(y_validation), 108))
+    return {
+        "X_train": X_train,
+        "y_train": y_train,
+        "X_validation": X_validation,
+        "y_validation": y_validation,
+        "X_test": X_validation,
+        "y_test": y_validation,
+        "validation_source_ids": np.arange(len(y_validation)),
+        "test_source_ids": np.arange(len(y_validation)),
+    }
+
+
+def test_trained_extra_trees_uses_standardized_targets(tmp_path):
+    rng = np.random.default_rng(3)
+    y_train = rng.normal(size=(80, 5)).astype(np.float32)
+    y_validation = rng.normal(size=(20, 5)).astype(np.float32)
+    args = argparse.Namespace(
+        extra_trees_estimators=10,
+        extra_trees_max_features=1.0,
+        extra_trees_min_samples_leaf=1,
+        extra_trees_jobs=1,
+        seed=42,
+    )
+
+    original_dir = tmp_path / "original"
+    rescaled_dir = tmp_path / "rescaled"
+    original_dir.mkdir()
+    rescaled_dir.mkdir()
+
+    data = make_training_data(y_train, y_validation)
+    train_extra_trees(args, data, original_dir)
+    rescaled_data = make_training_data(
+        rescale_first_target(y_train),
+        rescale_first_target(y_validation),
+    )
+    train_extra_trees(args, rescaled_data, rescaled_dir)
+
+    original = np.load(original_dir / "validation_predictions.npy")
+    rescaled = np.load(rescaled_dir / "validation_predictions.npy")
+
+    assert (original_dir / "target_scaler.joblib").exists()
+    scaler = joblib.load(original_dir / "target_scaler.joblib")
+    np.testing.assert_allclose(scaler.mean_, y_train.mean(axis=0), rtol=1e-5)
+
+    # Same trees, so the rescaled target is predicted in its own units
+    # and every other target is predicted identically.
+    np.testing.assert_allclose(rescaled[:, 0], original[:, 0] * 1024.0, rtol=1e-5)
+    np.testing.assert_allclose(rescaled[:, 1:], original[:, 1:], rtol=1e-5)

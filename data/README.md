@@ -59,3 +59,16 @@ The full `model_ready_splits.npz`, combined FITS products, and raw Gaia
 XP batch files remain local because of their size and acquisition cost.
 They are required for regenerating the full research experiments, but
 they are not required for the quick sample workflow.
+
+Given the combined XP table and `apogee_training_stratified_100k.csv`,
+the full file is rebuilt with:
+
+```bash
+python src/build_model_ready_data.py
+```
+
+This preprocesses the spectra, writes the labels of the stars with valid
+XP to `apogee_training_available_44650.csv`, checks that the seed-42
+splits recomputed from that file match `splits/*.csv`, and saves
+`model_ready_splits.npz`. On the project data the rebuilt arrays are
+identical to the file used for the reported results.

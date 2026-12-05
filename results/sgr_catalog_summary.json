@@ -1,0 +1,12 @@
+{
+  "predictions": "results/sgr_preliminary_predictions.csv",
+  "catalog": "data/sgr_dr3_xp_matches.csv",
+  "label_range_source": "data/model_ready_splits.npz (train, validation and test labels)",
+  "prediction_rows": 29886,
+  "rows_with_any_range_flag": 355,
+  "rows_in_training_domain": 29531,
+  "catalog_rows": 27106,
+  "predictions_matched_to_catalog": 27106,
+  "predictions_not_in_catalog": 2780,
+  "science_catalog_rows": 26787
+}

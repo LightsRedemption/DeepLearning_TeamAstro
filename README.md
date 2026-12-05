@@ -70,11 +70,13 @@ Every model was tuned on the same validation partition, and the held-out test pa
 | Model | Validation-based selection | Selected setting | Standardized validation MSE |
 |---|---|---|---:|
 | Ridge | grid over alpha in {1e-4, ..., 1000} (8 values) | alpha = 100 | 0.459641 |
-| Extra Trees | 27-point grid: trees {200, 300, 500} x max_features {sqrt, 0.5, 1.0} x min_samples_leaf {1, 2, 4} | 500 trees, max_features 1.0, min_samples_leaf 1 | 0.308776 |
+| Extra Trees (standardized targets) | 27-point grid: trees {200, 300, 500} x max_features {sqrt, 0.5, 1.0} x min_samples_leaf {1, 2, 4} | 500 trees, max_features 1.0, min_samples_leaf 1 | 0.250346 |
 | Baseline MLP, hidden `(128, 128)` | early stopping (patience 25), best-epoch checkpoint | epoch 113 | **0.218281** |
 | Deeper MLP, hidden `(256, 128, 64)` | early stopping (patience 25), best-epoch checkpoint | epoch 67 | 0.219965 |
 
-The baseline MLP had the lowest validation objective and was selected. Paired bootstrap intervals over validation stars (`results/metrics/bootstrap_model_differences.csv`) show that it is clearly better than tuned Extra Trees (difference -0.090, 95% CI [-0.101, -0.079]). Its difference from the deeper MLP is within sampling noise (-0.002, 95% CI [-0.008, +0.005]), so the smaller network was kept. The untuned settings used before PS7 (Ridge alpha 1.0; Extra Trees 300 trees, `sqrt`, leaf 2) scored 0.461014 and 0.356090.
+The baseline MLP had the lowest validation objective and was selected. Paired bootstrap intervals over validation stars (`results/metrics/bootstrap_model_differences.csv`) show that it is clearly better than tuned Extra Trees (difference -0.032, 95% CI [-0.039, -0.024]); on the test set its MAE is lower for all five targets. Its difference from the deeper MLP is within sampling noise (-0.002, 95% CI [-0.008, +0.005]), so the smaller network was kept. The untuned settings used before PS7 (Ridge alpha 1.0; Extra Trees 300 trees, `sqrt`, leaf 2, raw targets) scored 0.461014 and 0.356090.
+
+Extra Trees is fitted to standardized targets, like Ridge and the MLPs. A multi-output tree picks each split by the squared error summed over the five labels, so with raw targets Teff (standard deviation 579 K) outweighs the abundances (0.14 to 0.35 dex) by more than a million to one in squared error, and the splits are chosen almost entirely for Teff. An earlier version fitted raw targets: it scored 0.308776 with the same selected settings, had a lower test Teff MAE (71.8 K vs 79.4 K) and clearly worse errors for every other label. Those results are kept in `results/raw_target_extra_trees/`.
 
 ### Selected-model test results
 
@@ -113,6 +115,7 @@ results/sgr_science_catalog_in_training_domain.csv
 │   ├── combine_training_xp.py
 │   ├── create_splits.py
 │   ├── preprocessing.py
+│   ├── build_model_ready_data.py   # features + labels + splits -> model-ready NPZ
 │   ├── create_sample_npz.py        # builds the committed 4,000-star sample
 │   ├── run_sample_pipeline.py      # quick CPU train/evaluate on the sample
 │   ├── device.py                   # cpu / cuda / mps / auto selection
@@ -122,7 +125,8 @@ results/sgr_science_catalog_in_training_domain.csv
 │   ├── evaluate_model.py
 │   ├── regenerate_comparison.py    # comparison table and figures after tuning
 │   ├── bootstrap_comparison.py     # paired bootstrap CIs between models
-│   └── predict_sagittarius.py
+│   ├── predict_sagittarius.py
+│   └── build_sgr_catalog.py        # range flags and catalogue join for Sagittarius
 ├── tests/
 ├── data/
 │   ├── README.md
@@ -211,19 +215,20 @@ python src/combine_training_xp.py --batch-dir data/apogee_xp_batches_stratified_
 
 The completed run produced 44,650 unique rows with valid 55-element BP and RP coefficient arrays.
 
-## Creating fixed splits
+## Building the model-ready data
 
-The metadata file must contain only sources present in the combined XP data. The completed local file was:
-
-```text
-data/apogee_training_available_44650.csv
-```
-
-Create the deterministic source-ID splits with:
+One command turns the combined XP table into the arrays every model trains on:
 
 ```bash
-python src/create_splits.py --input data/apogee_training_available_44650.csv --output-dir data/splits --seed 42
+python src/build_model_ready_data.py
 ```
+
+It reads `data/apogee_dr17_xp_training_combined.fits` and `data/apogee_training_stratified_100k.csv`, then:
+
+1. converts each star's 55 BP and 55 RP coefficients into 108 features with `src/preprocessing.py`, dividing coefficients 1 through 54 by coefficient 0 separately for BP and RP (the same function Sagittarius inference uses);
+2. keeps the label rows of stars with valid features, in file order, and writes them to `data/apogee_training_available_44650.csv`;
+3. recomputes the seed-42 source-ID splits from that file with `create_splits.py` and checks they match the committed `data/splits/*.csv` exactly (if no split files exist, it writes them); and
+4. saves the float32 features and targets for each partition to `data/model_ready_splits.npz`.
 
 Expected counts:
 
@@ -233,28 +238,13 @@ validation: 6,697
 test: 6,698
 ```
 
-## Model-ready data
+The NPZ holds `X_train`, `y_train`, `train_source_ids`, the same three arrays for `validation` and `test`, and `target_names`. The script refuses to replace an existing NPZ unless `--overwrite` is given. To check a rebuild against an existing file without replacing it:
 
-`src/preprocessing.py` validates each 55+55 coefficient pair and transforms it into 108 features by dividing coefficients 1 through 54 by coefficient 0 independently for BP and RP. The resulting arrays and five targets are stored locally in:
-
-```text
-data/model_ready_splits.npz
+```bash
+python src/build_model_ready_data.py --available-output results_local_test/available.csv --output results_local_test/model_ready_splits.npz --compare-to data/model_ready_splits.npz
 ```
 
-Expected NPZ keys are:
-
-```text
-X_train
-y_train
-train_source_ids
-X_validation
-y_validation
-validation_source_ids
-X_test
-y_test
-test_source_ids
-target_names
-```
+On the project data this reproduces every array of the NPZ used for the reported results exactly.
 
 ## Training models on the full data
 
@@ -345,7 +335,24 @@ pred_N_O
 pred_AL_FE
 ```
 
-Predictions outside the training-label ranges are retained with quality flags but excluded from the conservative science catalogue.
+Then flag out-of-range predictions and attach them to the Sagittarius catalogue:
+
+```bash
+python src/build_sgr_catalog.py
+```
+
+This flags each predicted label outside the label range of the 44,650 APOGEE stars in `data/model_ready_splits.npz` (all three partitions), joins the predictions to `data/sgr_dr3_xp_matches.csv` by DR3 `source_id`, and writes:
+
+| File | Rows | Contents |
+|---|---:|---|
+| `results/sgr_predictions_with_quality_flags.csv` | 29,886 | every prediction with per-target range flags |
+| `results/sgr_predictions_in_training_domain.csv` | 29,531 | predictions with no flag |
+| `results/sgr_predictions_with_catalog.csv` | 27,106 | predictions matched to the catalogue |
+| `results/sgr_predictions_unmatched_to_catalog.csv` | 2,780 | predictions for sources not in the final catalogue |
+| `results/sgr_science_catalog_in_training_domain.csv` | 26,787 | matched and unflagged: the science catalogue |
+| `results/sgr_prediction_quality_summary.csv` | 5 | per-target ranges and flag counts |
+
+Flagged predictions are kept with their flags but left out of the science catalogue. The 2,780 unmatched predictions come from XP spectra downloaded in an earlier catalogue run for sources that are not unambiguous DR2-to-DR3 matches in the final one. The script reproduces the committed catalogue files byte for byte.
 
 ## Tests
 
@@ -358,10 +365,10 @@ python -m pytest -q
 Current result:
 
 ```text
-40 passed
+47 passed
 ```
 
-The suite covers XP preprocessing, the committed sample's schema and partition integrity, device resolution, that both baseline searches evaluate every candidate without touching the test partition, the bootstrap comparison, and a short CPU smoke test of the sample pipeline.
+The suite covers XP preprocessing, the committed sample's schema and partition integrity, device resolution, that both baseline searches evaluate every candidate without touching the test partition, that Extra Trees results do not depend on the units of the targets, the bootstrap comparison, the model-ready-data and Sagittarius-catalogue rebuild scripts, and a short CPU smoke test of the sample pipeline.
 
 ## Report
 

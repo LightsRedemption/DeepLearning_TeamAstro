@@ -119,10 +119,15 @@ def tune_extra_trees(
     seed: int = 42,
     jobs: int = -1,
 ) -> tuple[pd.DataFrame, dict]:
-    """Select Extra Trees settings with standardized validation MSE."""
+    """Select Extra Trees settings with standardized validation MSE.
+
+    The trees are fitted to standardized targets so that each of the five
+    labels carries equal weight in the split criterion, as in
+    ``train_model.train_extra_trees``.
+    """
 
     target_scaler = StandardScaler()
-    target_scaler.fit(y_train)
+    y_train_scaled = target_scaler.fit_transform(y_train)
 
     y_validation_scaled = target_scaler.transform(y_validation)
     rows = []
@@ -140,9 +145,8 @@ def tune_extra_trees(
                     n_jobs=jobs,
                 )
 
-                model.fit(X_train, y_train)
-                predictions = model.predict(X_validation)
-                predictions_scaled = target_scaler.transform(predictions)
+                model.fit(X_train, y_train_scaled)
+                predictions_scaled = model.predict(X_validation)
 
                 objective = standardized_mse(
                     y_validation_scaled,
@@ -276,12 +280,24 @@ def main() -> None:
     print("The held-out test partition is not loaded or used.")
     print()
 
-    summary = {
-        "data": str(args.data),
-        "seed": args.seed,
-        "selection_partition": "validation",
-        "test_partition_used_for_selection": False,
-    }
+    summary_path = (
+        args.output_dir / "baseline_validation_search_summary.json"
+    )
+
+    # Re-running one model keeps the other model's saved result.
+    summary = (
+        json.loads(summary_path.read_text(encoding="utf-8"))
+        if summary_path.exists() and args.model != "all"
+        else {}
+    )
+    summary.update(
+        {
+            "data": str(args.data),
+            "seed": args.seed,
+            "selection_partition": "validation",
+            "test_partition_used_for_selection": False,
+        }
+    )
 
     if args.model in {"ridge", "all"}:
         ridge_results, selected_alpha = tune_ridge(
@@ -349,10 +365,6 @@ def main() -> None:
         )
         print(f"Saved Extra Trees search: {tree_path}")
         print()
-
-    summary_path = (
-        args.output_dir / "baseline_validation_search_summary.json"
-    )
 
     summary_path.write_text(
         json.dumps(summary, indent=2),

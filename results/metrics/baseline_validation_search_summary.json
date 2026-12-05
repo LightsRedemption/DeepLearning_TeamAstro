@@ -15,7 +15,7 @@
       "max_features": 1.0,
       "min_samples_leaf": 1
     },
-    "selected_standardized_validation_mse": 0.30877570953354766,
+    "selected_standardized_validation_mse": 0.2503456233733868,
     "candidate_count": 27,
     "output": "results/metrics/extra_trees_validation_search.csv"
   }
