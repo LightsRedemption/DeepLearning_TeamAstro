@@ -10,6 +10,36 @@ The predicted labels are:
 - nitrogen-to-oxygen abundance (`N_O = N_FE - O_FE`)
 - aluminum-to-iron abundance (`AL_FE`)
 
+## Quick start: train and evaluate from a fresh clone (CPU, no downloads)
+
+The full model-development data (`data/model_ready_splits.npz`, about 44,650 XP spectra) and the raw XP FITS batches are too large to commit and slow to re-download. A deterministic 4,000-star sample drawn from the same fixed partitions is committed instead:
+
+```text
+data/sample_model_ready_splits.npz   (3,000 train / 500 validation / 500 test, ~1.7 MB)
+```
+
+After the [environment setup](#environment-setup), run from the repository root:
+
+```bash
+python src/run_sample_pipeline.py --device cpu
+```
+
+This trains the baseline MLP for 10 epochs on CPU, evaluates it on the sample validation and test partitions, and checks that every expected artifact was written. It takes about 5 seconds on a laptop CPU. Outputs go to `results/sample_run/baseline_mlp/`. Use `--device cuda` on an NVIDIA GPU, `--device mps` on Apple Silicon, or `--device auto` to pick the best available device.
+
+The validation-based Ridge and Extra Trees tuning can also be exercised on the sample (about 20 seconds on a 10-core CPU):
+
+```bash
+python src/tune_baselines.py --model all --data data/sample_model_ready_splits.npz --output-dir results/sample_run/metrics --seed 42 --jobs -1
+```
+
+Then run the test suite:
+
+```bash
+python -m pytest -q
+```
+
+Sample-run metrics demonstrate that the code path works. They are not the full 44,650-source research results reported below. To rerun, delete `results/sample_run/` first; the wrapper refuses to overwrite an existing run.
+
 ## Current results
 
 ### APOGEE-Gaia training data
@@ -35,12 +65,16 @@ The partitions use random seed 42 and are saved under `data/splits/`.
 
 ### Models compared
 
-1. Ridge regression, regularized linear baseline
-2. Extra Trees, nonlinear tree ensemble with 300 trees
-3. Baseline MLP, hidden layers `(128, 128)`
-4. Deeper MLP, hidden layers `(256, 128, 64)`
+Every model was tuned on the same validation partition, and the held-out test partition was used only for final reporting.
 
-The baseline MLP was selected using validation performance. Its best checkpoint occurred at epoch 113 with standardized validation loss 0.218281.
+| Model | Validation-based selection | Selected setting | Standardized validation MSE |
+|---|---|---|---:|
+| Ridge | grid over alpha in {1e-4, ..., 1000} (8 values) | alpha = 100 | 0.459641 |
+| Extra Trees | 27-point grid: trees {200, 300, 500} x max_features {sqrt, 0.5, 1.0} x min_samples_leaf {1, 2, 4} | 500 trees, max_features 1.0, min_samples_leaf 1 | 0.308776 |
+| Baseline MLP, hidden `(128, 128)` | early stopping (patience 25), best-epoch checkpoint | epoch 113 | **0.218281** |
+| Deeper MLP, hidden `(256, 128, 64)` | early stopping (patience 25), best-epoch checkpoint | epoch 67 | 0.219965 |
+
+The baseline MLP had the lowest validation objective and was selected. Paired bootstrap intervals over validation stars (`results/metrics/bootstrap_model_differences.csv`) show that it is clearly better than tuned Extra Trees (difference -0.090, 95% CI [-0.101, -0.079]). Its difference from the deeper MLP is within sampling noise (-0.002, 95% CI [-0.008, +0.005]), so the smaller network was kept. The untuned settings used before PS7 (Ridge alpha 1.0; Extra Trees 300 trees, `sqrt`, leaf 2) scored 0.461014 and 0.356090.
 
 ### Selected-model test results
 
@@ -71,8 +105,7 @@ results/sgr_science_catalog_in_training_domain.csv
 ```text
 .
 ├── README.md
-├── references.bib
-├── report_ps6.pdf
+├── report_ps7.pdf
 ├── requirements-ps6.txt
 ├── src/
 │   ├── build_training_set.ipynb
@@ -80,26 +113,36 @@ results/sgr_science_catalog_in_training_domain.csv
 │   ├── combine_training_xp.py
 │   ├── create_splits.py
 │   ├── preprocessing.py
+│   ├── create_sample_npz.py        # builds the committed 4,000-star sample
+│   ├── run_sample_pipeline.py      # quick CPU train/evaluate on the sample
+│   ├── device.py                   # cpu / cuda / mps / auto selection
 │   ├── models.py
 │   ├── train_model.py
+│   ├── tune_baselines.py           # validation grid search for Ridge and Extra Trees
 │   ├── evaluate_model.py
+│   ├── regenerate_comparison.py    # comparison table and figures after tuning
+│   ├── bootstrap_comparison.py     # paired bootstrap CIs between models
 │   └── predict_sagittarius.py
 ├── tests/
-│   └── test_preprocessing.py
 ├── data/
+│   ├── README.md
+│   ├── sample_model_ready_splits.npz
 │   ├── splits/
 │   ├── apogee_xp_batch_progress.csv
 │   └── apogee_xp_download_summary.json
 └── results/
     ├── baseline_mlp/
+    ├── deeper_mlp/
+    ├── metrics/                    # tuning grids and bootstrap intervals
     ├── figures/
     ├── model_comparison.csv
+    ├── validation_model_comparison.csv
     ├── model_selection_summary.json
     ├── sgr_predictions_with_catalog.csv
     └── sgr_science_catalog_in_training_domain.csv
 ```
 
-Large FITS batches, combined FITS products, and `data/model_ready_splits.npz` are generated locally and excluded from normal Git tracking.
+Large FITS batches, combined FITS products, `data/model_ready_splits.npz`, and the fitted tuned-baseline models (`results/tuned_baselines/`, about 1.3 GB for Extra Trees) are generated locally and excluded from Git. The committed sample is enough to run training, tuning, and evaluation; see [Quick start](#quick-start-train-and-evaluate-from-a-fresh-clone-cpu-no-downloads).
 
 ## Environment setup
 
@@ -213,39 +256,65 @@ test_source_ids
 target_names
 ```
 
-## Training models
+## Training models on the full data
 
-All commands below assume `data/model_ready_splits.npz` exists.
+All commands below assume `data/model_ready_splits.npz` exists. Without it, substitute `data/sample_model_ready_splits.npz` and a separate `--output-root` (for example `results/sample_run`) to run the same commands on the committed sample.
 
-### Ridge
+### Choosing a device
 
-```bash
-python src/train_model.py --model ridge --data data/model_ready_splits.npz --output-root results --ridge-alpha 1.0 --seed 42
-```
+The MLP commands take `--device cpu`, `--device cuda` (NVIDIA), `--device mps` (Apple Silicon), or `--device auto` (CUDA, then MPS, then CPU). The commands below use `--device cpu` so they run on any machine. Requesting an accelerator that is not available stops with an error rather than silently falling back. The reported MLP results were trained on `mps`. A GPU is not needed: on an Apple M-series laptop CPU the full-data baseline MLP runs at about 0.16 s per epoch, so the complete early-stopped run finishes in well under a minute. Small floating-point differences across devices are expected.
 
-### Extra Trees
+### Step 1: tune Ridge and Extra Trees on the validation partition
 
 ```bash
-python src/train_model.py --model extra_trees --data data/model_ready_splits.npz --output-root results --extra-trees-estimators 300 --extra-trees-max-features sqrt --extra-trees-min-samples-leaf 2 --extra-trees-jobs -1 --seed 42
+python src/tune_baselines.py --model all --data data/model_ready_splits.npz --output-dir results/metrics --seed 42 --jobs -1
 ```
 
-### Baseline MLP
+This loads only the training and validation arrays, scores every candidate by standardized validation MSE, and writes `results/metrics/ridge_validation_search.csv`, `results/metrics/extra_trees_validation_search.csv`, and `results/metrics/baseline_validation_search_summary.json`. The 27 Extra Trees fits take a few minutes on a multi-core CPU.
 
-On Apple Silicon with MPS:
+### Step 2: refit the selected baselines and evaluate on the test partition
+
+Ridge (selected alpha = 100):
 
 ```bash
-python src/train_model.py --model baseline_mlp --data data/model_ready_splits.npz --output-root results --max-epochs 200 --batch-size 256 --checkpoint-epochs 10,25,50,100,200 --device mps --seed 42
+python src/train_model.py --model ridge --data data/model_ready_splits.npz --output-root results/tuned_baselines --ridge-alpha 100 --seed 42
 ```
 
-On a CUDA system, replace `--device mps` with `--device cuda`. For automatic device selection, use `--device auto`.
-
-### Deeper MLP
+Extra Trees (selected 500 trees, max_features 1.0, min_samples_leaf 1):
 
 ```bash
-python src/train_model.py --model deeper_mlp --data data/model_ready_splits.npz --output-root results --max-epochs 200 --batch-size 256 --checkpoint-epochs 10,25,50,100,200 --device mps --seed 42
+python src/train_model.py --model extra_trees --data data/model_ready_splits.npz --output-root results/tuned_baselines --extra-trees-estimators 500 --extra-trees-max-features 1.0 --extra-trees-min-samples-leaf 1 --extra-trees-jobs -1 --seed 42
 ```
 
-Both MLPs use Adam, standardized training features and targets, validation-based early stopping, scheduled checkpoints, and a separately saved best-validation checkpoint.
+### Step 3: train the MLPs with early stopping
+
+Baseline MLP:
+
+```bash
+python src/train_model.py --model baseline_mlp --data data/model_ready_splits.npz --output-root results --max-epochs 200 --batch-size 256 --checkpoint-epochs 10,25,50,100,200 --device cpu --seed 42
+```
+
+Deeper MLP:
+
+```bash
+python src/train_model.py --model deeper_mlp --data data/model_ready_splits.npz --output-root results --max-epochs 200 --batch-size 256 --checkpoint-epochs 10,25,50,100,200 --device cpu --seed 42
+```
+
+Replace `--device cpu` with `--device cuda` on an NVIDIA GPU or `--device mps` on Apple Silicon.
+
+Both MLPs use Adam, standardized training features and targets, validation-based early stopping (patience 25), scheduled checkpoints, and a separately saved best-validation checkpoint.
+
+### Step 4: rebuild the comparison and bootstrap intervals
+
+```bash
+python src/regenerate_comparison.py
+```
+
+```bash
+python src/bootstrap_comparison.py
+```
+
+The first writes `results/model_comparison.csv`, `results/validation_model_comparison.csv`, `results/model_selection_summary.json`, and the comparison figures. The second writes paired bootstrap 95% intervals for model differences to `results/metrics/bootstrap_model_differences.csv`.
 
 ## Sagittarius inference
 
@@ -260,8 +329,10 @@ results/baseline_mlp/target_scaler.joblib
 Run inference with:
 
 ```bash
-python src/predict_sagittarius.py --input data/vasiliev_sgr_xp_combined.fits --model results/baseline_mlp/best_model.pt --feature-scaler results/baseline_mlp/feature_scaler.joblib --target-scaler results/baseline_mlp/target_scaler.joblib --output results/sgr_preliminary_predictions.csv --device mps
+python src/predict_sagittarius.py --input data/vasiliev_sgr_xp_combined.fits --model results/baseline_mlp/best_model.pt --feature-scaler results/baseline_mlp/feature_scaler.joblib --target-scaler results/baseline_mlp/target_scaler.joblib --output results/sgr_preliminary_predictions.csv --device cpu
 ```
+
+As with training, `--device cuda`, `--device mps`, or `--device auto` can replace `--device cpu`.
 
 The prediction output contains:
 
@@ -287,27 +358,34 @@ python -m pytest -q
 Current result:
 
 ```text
-11 passed
+40 passed
 ```
+
+The suite covers XP preprocessing, the committed sample's schema and partition integrity, device resolution, that both baseline searches evaluate every candidate without touching the test partition, the bootstrap comparison, and a short CPU smoke test of the sample pipeline.
 
 ## Report
 
-The PS6 report is:
+The current (PS7) report is:
 
 ```text
-report_ps6.pdf
+report_ps7.pdf
 ```
 
-The report includes the dataset construction, preprocessing, model comparison, held-out MAE/RMSE/R2 results, selected baseline MLP, Sagittarius inference accounting, and limitations.
+It covers dataset construction, preprocessing, the validation-tuned comparison of Ridge, Extra Trees, and two MLPs, held-out MAE/RMSE/R2 results with bootstrap intervals, the selected baseline MLP, Sagittarius inference accounting, limitations, and reproduction instructions. Earlier problem-set reports (`report_ps2.pdf` to `report_ps6.pdf`) are kept for reference.
 
 ## Important generated files
 
 ### Compact files retained in Git
 
 ```text
+data/sample_model_ready_splits.npz
 data/splits/*.csv
 results/model_comparison.csv
+results/validation_model_comparison.csv
 results/model_selection_summary.json
+results/metrics/*.csv
+results/metrics/baseline_validation_search_summary.json
+results/deeper_mlp/*.json
 results/baseline_mlp/best_model.pt
 results/baseline_mlp/feature_scaler.joblib
 results/baseline_mlp/target_scaler.joblib
@@ -322,6 +400,8 @@ results/sgr_science_catalog_in_training_domain.csv
 data/apogee_xp_batches_stratified_core_50k/
 data/apogee_dr17_xp_training_combined.fits
 data/model_ready_splits.npz
+results/tuned_baselines/
+results/sample_run/
 results_local_test/
 ```
 
@@ -344,19 +424,15 @@ source .venv/bin/activate
 python -m pip install -r requirements-ps6.txt
 ```
 
-### MPS unavailable
+### Requested GPU unavailable
 
-Verify Apple GPU support:
+If `--device cuda` or `--device mps` stops with "was requested but is not available", check what PyTorch can see:
 
 ```bash
-python - <<'PY'
-import torch
-print(torch.__version__)
-print(torch.backends.mps.is_available())
-PY
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.backends.mps.is_available())"
 ```
 
-Use `--device cpu` if MPS is unavailable.
+Use `--device cpu` (works everywhere) or `--device auto` instead.
 
 ## Data sources
 
@@ -365,6 +441,10 @@ Use `--device cpu` if MPS is unavailable.
 - Gaia DR3 `gaia_source`
 - Gaia DR3 `dr2_neighbourhood`
 - Gaia DR3 XP continuous products through Gaia DataLink
+
+## Generative AI acknowledgment
+
+Microsoft Copilot (GPT-5.6) was used throughout the project to help debug code, organize scripts and this README, explain machine-learning concepts, and revise the report and presentation. Claude Code (Anthropic, Claude Opus 5.5) was used during the final revision to check the repository against the instructor's feedback, rewrite the reproduction commands in this README for CPU and CUDA, and write `src/bootstrap_comparison.py` and its tests. All experiments were run from this repository, every reported number was checked against the saved outputs, and the authors reviewed all AI-assisted code and text. The full statement is in `report_ps7.pdf`.
 
 ## Authors
 

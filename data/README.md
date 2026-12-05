@@ -1,6 +1,6 @@
-# # Data
+# Data
 
-## ## Committed reproducibility sample
+## Committed reproducibility sample
 
 `sample_model_ready_splits.npz` is a deterministic subset of the
 project's original fixed train-validation-test partitions.
@@ -36,10 +36,10 @@ python src/create_sample_npz.py \
 
 The generated sample has:
 
-- - Compressed size: 1,743,605 bytes, approximately 1.66 MiB
-- - SHA-256: `673b3291e6b5aa4e477bbe7ffefcc30ae8dfcbae1c81d138b85487a1e5b3e3e8`
+- Compressed size: 1,743,605 bytes, approximately 1.66 MiB
+- SHA-256: `673b3291e6b5aa4e477bbe7ffefcc30ae8dfcbae1c81d138b85487a1e5b3e3e8`
 
-## ## Scope of the sample
+## Scope of the sample
 
 The committed sample supports a short CPU training and evaluation
 check from a fresh clone. Sample-run metrics are demonstration results
